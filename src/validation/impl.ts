@@ -1,142 +1,142 @@
+import { z } from 'zod';
 import type { ValidateOrder, ValidationResult, Order, OrderItem } from './index.js';
 
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const SKU_REGEX = /^[A-Z0-9-]{3,20}$/;
-const ALLOWED_CURRENCIES = new Set(['USD', 'EUR', 'INR']);
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const OrderItemSchema = z.object({
+  sku: z.string().regex(SKU_REGEX, 'must match ^[A-Z0-9-]{3,20}$'),
+  qty: z.number().int().min(1).max(1000),
+  unitPriceCents: z.number().int().min(0),
+}).strict();
 
-function checkString(value: unknown, path: string, errors: { path: string; message: string }[]): string | null {
-  if (typeof value !== 'string') {
-    errors.push({ path, message: 'must be a string' });
-    return null;
-  }
-  return value;
-}
+const OrderSchema = z.object({
+  id: z.string(),
+  customerEmail: z.string(),
+  items: z.array(OrderItemSchema).min(1).max(100),
+  currency: z.string(),
+  note: z.string().max(500).optional(),
+}).strict();
 
-function checkNumber(value: unknown, path: string, errors: { path: string; message: string }[]): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    errors.push({ path, message: 'must be a finite number' });
-    return null;
-  }
-  return value;
-}
-
-function checkInteger(value: unknown, path: string, errors: { path: string; message: string }[]): number | null {
-  const num = checkNumber(value, path, errors);
-  if (num === null) return null;
-  if (!Number.isInteger(num)) {
-    errors.push({ path, message: 'must be an integer' });
-    return null;
-  }
-  return num;
-}
-
-export function validateOrder(input: unknown): ValidationResult {
-  const errors: { path: string; message: string }[] = [];
-
-  if (!isPlainObject(input)) {
-    errors.push({ path: '', message: 'input must be an object' });
-    return { ok: false, errors };
+export const validateOrder: ValidateOrder = (input: unknown): ValidationResult => {
+  // Check if input is a plain object first
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, errors: [{ path: '', message: 'input must be an object' }] };
   }
 
-  // Check for unknown keys
-  const allowedKeys = new Set(['id', 'customerEmail', 'items', 'currency', 'note']);
-  for (const key of Object.keys(input)) {
-    if (!allowedKeys.has(key)) {
-      errors.push({ path: key, message: 'unknown field' });
-    }
-  }
+  const result = OrderSchema.safeParse(input);
 
-  // id: UUID v4
-  const id = checkString(input.id, 'id', errors);
-  if (id !== null && !UUID_V4_REGEX.test(id)) {
-    errors.push({ path: 'id', message: 'must be a valid UUID v4' });
-  }
+  if (!result.success) {
+    const errors: { path: string; message: string }[] = [];
+    for (const issue of result.error.issues) {
+      const path = issue.path.length === 0 ? '' : issue.path.join('.');
+      let message = issue.message;
 
-  // customerEmail: basic email
-  const customerEmail = checkString(input.customerEmail, 'customerEmail', errors);
-  if (customerEmail !== null && !EMAIL_REGEX.test(customerEmail)) {
-    errors.push({ path: 'customerEmail', message: 'must be a valid email' });
-  }
-
-  // currency: one of three
-  const currency = checkString(input.currency, 'currency', errors);
-  if (currency !== null && !ALLOWED_CURRENCIES.has(currency)) {
-    errors.push({ path: 'currency', message: 'must be one of USD, EUR, INR' });
-  }
-
-  // note: optional string <= 500 chars
-  if (input.note !== undefined) {
-    const note = checkString(input.note, 'note', errors);
-    if (note !== null && note.length > 500) {
-      errors.push({ path: 'note', message: 'must be at most 500 characters' });
-    }
-  }
-
-  // items: array of 1..100 items
-  let items: OrderItem[] = [];
-  if (!Array.isArray(input.items)) {
-    errors.push({ path: 'items', message: 'must be an array' });
-  } else {
-    if (input.items.length < 1 || input.items.length > 100) {
-      errors.push({ path: 'items', message: 'must have between 1 and 100 items' });
-    }
-    for (let i = 0; i < input.items.length; i++) {
-      const item = input.items[i];
-      const itemPath = `items.${i}`;
-      if (!isPlainObject(item)) {
-        errors.push({ path: itemPath, message: 'must be an object' });
+      // Normalize error messages to match expected format
+      if (issue.code === 'unrecognized_keys') {
+        for (const key of issue.keys) {
+          const keyPath = path === '' ? key : `${path}.${key}`;
+          errors.push({ path: keyPath, message: 'unknown field' });
+        }
         continue;
       }
 
-      // sku
-      const sku = checkString(item.sku, `${itemPath}.sku`, errors);
-      if (sku !== null && !SKU_REGEX.test(sku)) {
-        errors.push({ path: `${itemPath}.sku`, message: 'must match ^[A-Z0-9-]{3,20}$' });
+      if (path === 'id' && issue.code === 'invalid_type') {
+        message = 'must be a string';
+      } else if (path === 'customerEmail' && issue.code === 'invalid_type') {
+        message = 'must be a string';
+      } else if (path === 'currency' && issue.code === 'invalid_type') {
+        message = 'must be a string';
+      } else if (path === 'items' && issue.code === 'invalid_type') {
+        message = 'must be an array';
+      } else if (path.startsWith('items.') && path.endsWith('.sku') && issue.code === 'invalid_type') {
+        message = 'must be a string';
+      } else if (path.startsWith('items.') && path.endsWith('.qty') && issue.code === 'invalid_type') {
+        message = 'must be a finite number';
+      } else if (path.startsWith('items.') && path.endsWith('.unitPriceCents') && issue.code === 'invalid_type') {
+        message = 'must be a finite number';
       }
 
-      // qty: integer 1..1000
-      const qty = checkInteger(item.qty, `${itemPath}.qty`, errors);
-      if (qty !== null && (qty < 1 || qty > 1000)) {
-        errors.push({ path: `${itemPath}.qty`, message: 'must be between 1 and 1000' });
-      }
+      errors.push({ path, message });
+    }
 
-      // unitPriceCents: integer >= 0
-      const unitPriceCents = checkInteger(item.unitPriceCents, `${itemPath}.unitPriceCents`, errors);
-      if (unitPriceCents !== null && unitPriceCents < 0) {
-        errors.push({ path: `${itemPath}.unitPriceCents`, message: 'must be >= 0' });
-      }
+    // Additional custom validations on the raw input
+    const data = input as Record<string, unknown>;
 
-      // Check for unknown keys in item
-      const allowedItemKeys = new Set(['sku', 'qty', 'unitPriceCents']);
-      for (const key of Object.keys(item)) {
-        if (!allowedItemKeys.has(key)) {
-          errors.push({ path: `${itemPath}.${key}`, message: 'unknown field' });
-        }
-      }
-
-      if (sku !== null && qty !== null && unitPriceCents !== null) {
-        items.push({ sku, qty, unitPriceCents });
+    // Validate UUID v4
+    if (data.id !== undefined && typeof data.id === 'string') {
+      if (!UUID_V4_REGEX.test(data.id)) {
+        errors.push({ path: 'id', message: 'must be a valid UUID v4' });
       }
     }
+
+    // Validate email
+    if (data.customerEmail !== undefined && typeof data.customerEmail === 'string') {
+      if (!EMAIL_REGEX.test(data.customerEmail)) {
+        errors.push({ path: 'customerEmail', message: 'must be a valid email' });
+      }
+    }
+
+    // Validate currency
+    if (data.currency !== undefined && typeof data.currency === 'string') {
+      if (!['USD', 'EUR', 'INR'].includes(data.currency)) {
+        errors.push({ path: 'currency', message: 'must be one of USD, EUR, INR' });
+      }
+    }
+
+    // Validate items array content
+    if (Array.isArray(data.items)) {
+      for (let i = 0; i < data.items.length; i++) {
+        const item = data.items[i];
+        const itemPath = `items.${i}`;
+
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          // Validate qty integer
+          if (item.qty !== undefined && (typeof item.qty !== 'number' || !Number.isInteger(item.qty))) {
+            errors.push({ path: `${itemPath}.qty`, message: 'must be an integer' });
+          } else if (typeof item.qty === 'number' && (item.qty < 1 || item.qty > 1000)) {
+            errors.push({ path: `${itemPath}.qty`, message: 'must be between 1 and 1000' });
+          }
+
+          // Validate unitPriceCents integer
+          if (item.unitPriceCents !== undefined && (typeof item.unitPriceCents !== 'number' || !Number.isInteger(item.unitPriceCents))) {
+            errors.push({ path: `${itemPath}.unitPriceCents`, message: 'must be an integer' });
+          } else if (typeof item.unitPriceCents === 'number' && item.unitPriceCents < 0) {
+            errors.push({ path: `${itemPath}.unitPriceCents`, message: 'must be >= 0' });
+          }
+        }
+      }
+    }
+
+    // Deduplicate errors (keep first occurrence of each path)
+    const seen = new Set<string>();
+    const deduped = errors.filter(e => {
+      if (seen.has(e.path)) return false;
+      seen.add(e.path);
+      return true;
+    });
+
+    return { ok: false, errors: deduped };
   }
 
-  if (errors.length > 0) {
-    return { ok: false, errors };
+  // Additional validations that pass through zod but need custom checks
+  const data = result.data;
+
+  // Validate UUID v4
+  if (!UUID_V4_REGEX.test(data.id)) {
+    return { ok: false, errors: [{ path: 'id', message: 'must be a valid UUID v4' }] };
   }
 
-  return {
-    ok: true,
-    value: {
-      id: id!,
-      customerEmail: customerEmail!,
-      items,
-      currency: currency as 'USD' | 'EUR' | 'INR',
-      note: input.note as string | undefined,
-    },
-  };
-}
+  // Validate email
+  if (!EMAIL_REGEX.test(data.customerEmail)) {
+    return { ok: false, errors: [{ path: 'customerEmail', message: 'must be a valid email' }] };
+  }
+
+  // Validate currency
+  if (!['USD', 'EUR', 'INR'].includes(data.currency)) {
+    return { ok: false, errors: [{ path: 'currency', message: 'must be one of USD, EUR, INR' }] };
+  }
+
+  return { ok: true, value: data as Order };
+};
