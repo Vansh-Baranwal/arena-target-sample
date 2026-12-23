@@ -1,4 +1,5 @@
 import type { Cache, CreateCache } from './index.js';
+import { LRUCache } from 'lru-cache';
 
 export function createCache<K, V>(options: { maxEntries: number }): Cache<K, V> {
   const { maxEntries } = options;
@@ -7,62 +8,31 @@ export function createCache<K, V>(options: { maxEntries: number }): Cache<K, V> 
     throw new RangeError('maxEntries must be an integer >= 1');
   }
 
-  const map = new Map<K, V>();
-
-  // Track access order for LRU: most recently used at the end
-  const accessOrder = new Map<K, number>();
-  let accessCounter = 0;
-
-  function updateAccess(key: K): void {
-    accessCounter++;
-    accessOrder.set(key, accessCounter);
-  }
-
-  function evictIfNeeded(): void {
-    if (map.size > maxEntries) {
-      // Find least recently used key
-      let lruKey: K | null = null;
-      let lruTime = Infinity;
-      for (const [key, time] of accessOrder) {
-        if (time < lruTime) {
-          lruTime = time;
-          lruKey = key;
-        }
-      }
-      if (lruKey !== null) {
-        map.delete(lruKey);
-        accessOrder.delete(lruKey);
-      }
-    }
-  }
+  // lru-cache v11 requires key/value types to extend {}, but our interface allows any K, V.
+  // Use type assertions to bridge this - at runtime, lru-cache accepts any key/value type.
+  const lru = new LRUCache<K & {}, V & {}>({
+    maxSize: maxEntries,
+    sizeCalculation: () => 1,
+  });
 
   return {
     get(key: K): V | undefined {
-      const value = map.get(key);
-      if (value !== undefined) {
-        updateAccess(key);
-      }
-      return value;
+      return lru.get(key as K & {});
     },
     set(key: K, value: V): void {
-      map.set(key, value);
-      updateAccess(key);
-      evictIfNeeded();
+      lru.set(key as K & {}, value as V & {});
     },
     has(key: K): boolean {
-      return map.has(key);
+      return lru.has(key as K & {});
     },
     delete(key: K): boolean {
-      accessOrder.delete(key);
-      return map.delete(key);
+      return lru.delete(key as K & {});
     },
     clear(): void {
-      map.clear();
-      accessOrder.clear();
-      accessCounter = 0;
+      lru.clear();
     },
     get size(): number {
-      return map.size;
+      return lru.size;
     },
   };
 }
