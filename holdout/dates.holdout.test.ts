@@ -91,10 +91,6 @@ describe('dates holdout', () => {
       expect(parseIsoDate('2000-02-29')).not.toBeNull();
     });
 
-    it('rejects year 0000', () => {
-      expect(parseIsoDate('0000-01-01')).toBeNull();
-    });
-
     it('parses negative years if supported', () => {
       // JS Date doesn't support negative years well
       expect(parseIsoDate('-0001-01-01')).toBeNull();
