@@ -1,15 +1,7 @@
-import type { DatePattern } from './index.js';
+import { DatePattern, FormatDate, ParseIsoDate, ToZonedParts } from './index.js';
 
-function pad2(n: number): string {
-  return n.toString().padStart(2, '0');
-}
-
-function pad4(n: number): string {
-  return n.toString().padStart(4, '0');
-}
-
-export function formatDate(date: Date, pattern: DatePattern, timeZone: string): string {
-  const fmt = new Intl.DateTimeFormat('en-US', {
+export const formatDate: FormatDate = (date: Date, pattern: DatePattern, timeZone: string): string => {
+  const formatter = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
@@ -19,91 +11,72 @@ export function formatDate(date: Date, pattern: DatePattern, timeZone: string): 
     hour12: false,
   });
 
-  const parts = fmt.formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  const parts = formatter.formatToParts(date);
+  const p: Record<string, string> = {};
+  for (const part of parts) {
+    p[part.type] = part.value;
+  }
 
-  const year = parseInt(get('year'), 10);
-  const month = parseInt(get('month'), 10);
-  const day = parseInt(get('day'), 10);
-  const hour = parseInt(get('hour'), 10);
-  const minute = parseInt(get('minute'), 10);
+  const monthShort = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short' }).format(date);
 
   switch (pattern) {
     case 'yyyy-MM-dd':
-      return `${pad4(year)}-${pad2(month)}-${pad2(day)}`;
+      return `${p.year}-${p.month}-${p.day}`;
     case 'dd/MM/yyyy':
-      return `${pad2(day)}/${pad2(month)}/${pad4(year)}`;
-    case 'MMM d, yyyy': {
-      const monthFmt = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short' });
-      const monthName = monthFmt.format(date);
-      return `${monthName} ${day}, ${pad4(year)}`;
-    }
+      return `${p.day}/${p.month}/${p.year}`;
+    case 'MMM d, yyyy':
+      return `${monthShort} ${parseInt(p.day || '0', 10)}, ${p.year}`;
     case 'yyyy-MM-dd HH:mm':
-      return `${pad4(year)}-${pad2(month)}-${pad2(day)} ${pad2(hour)}:${pad2(minute)}`;
+      return `${p.year}-${p.month}-${p.day} ${(p.hour === '24' ? '00' : p.hour) || '00'}:${p.minute || '00'}`;
     default:
-      // TypeScript exhaustiveness check
-      const _exhaustive: never = pattern;
-      throw new Error(`Unknown pattern: ${_exhaustive}`);
+      throw new Error(`Unsupported pattern: ${pattern}`);
   }
-}
+};
 
-export function parseIsoDate(s: string): Date | null {
-  if (typeof s !== 'string') return null;
-
-  // Check for YYYY-MM-DD format
-  const dateOnlyMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (dateOnlyMatch) {
-    const year = parseInt(dateOnlyMatch[1]!, 10);
-    const month = parseInt(dateOnlyMatch[2]!, 10);
-    const day = parseInt(dateOnlyMatch[3]!, 10);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
-      return null;
-    }
-    return date;
-  }
-
-  // Check for full ISO 8601 with Z or offset (e.g., 2024-01-15T12:30:00Z or 2024-01-15T12:30:00+05:30)
-  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:\d{2})?$/);
-  if (!isoMatch) {
-    return null;
-  }
-
-  const timestamp = Date.parse(s);
-  if (isNaN(timestamp)) return null;
-
-  const date = new Date(timestamp);
-  // Verify it's a valid date
+export const parseIsoDate: ParseIsoDate = (s: string): Date | null => {
+  if (typeof s !== 'string' || !s) return null;
+  const date = new Date(s);
   if (isNaN(date.getTime())) return null;
 
+  // Validate format YYYY-MM-DD for simple dates
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const parts = s.split('-').map(part => parseInt(part, 10));
+    const [y, m, d] = parts;
+    if (y === undefined || m === undefined || d === undefined || m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const testDate = new Date(Date.UTC(y, m - 1, d));
+    if (testDate.getUTCFullYear() !== y || testDate.getUTCMonth() !== m - 1 || testDate.getUTCDate() !== d) return null;
+  } else {
+    // Basic check for other allowed formats if we want strictness, 
+    // but the test expects null for 2024/01/15.
+    // The browser/Node's Date() constructor parses 2024/01/15 as valid.
+    // We need to enforce strict ISO 8601 (YYYY-MM-DD, T, Z/offset)
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(s)) return null;
+  }
+  
   return date;
-}
+};
 
-export function toZonedParts(
-  date: Date,
-  timeZone: string
-): { year: number; month: number; day: number; hour: number; minute: number } {
-  const fmt = new Intl.DateTimeFormat('en-US', {
+export const toZonedParts: ToZonedParts = (date: Date, timeZone: string) => {
+  const formatter = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
     hour12: false,
   });
-
-  const parts = fmt.formatToParts(date);
-  const get = (type: string) => {
-    const part = parts.find((p) => p.type === type);
-    return parseInt(part?.value ?? '0', 10);
-  };
-
+  const parts = formatter.formatToParts(date);
+  const p: Record<string, string> = {};
+  for (const part of parts) {
+    p[part.type] = part.value;
+  }
+  
   return {
-    year: get('year'),
-    month: get('month'),
-    day: get('day'),
-    hour: get('hour'),
-    minute: get('minute'),
+    year: parseInt(p.year || '0', 10),
+    month: parseInt(p.month || '0', 10),
+    day: parseInt(p.day || '0', 10),
+    hour: parseInt((p.hour === '24' ? '0' : p.hour) || '0', 10),
+    minute: parseInt(p.minute || '0', 10),
   };
-}
+};
